@@ -159,7 +159,7 @@ plot_dumbell <- function(df_pat_grp,
                                         scale_x_continuous(),
                                         scale_x_continuous(limits = c(-0.5, 1.5),
                                                            minor_breaks = NULL,
-                                                           breaks = c(0, 1),
+                                                           breaks = seq_along(levels(df_all$grp)) - 1,
                                                            labels = levels(df_all$grp)))) +
     ggh4x::force_panelsizes(rows = c(1, 1),
                             cols = c(2, 2, 1)) +
