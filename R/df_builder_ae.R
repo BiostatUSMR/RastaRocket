@@ -60,17 +60,22 @@ df_builder_ae <- function(df_pat_grp,
   ##### reconstruction des df
 
   df_pat_grp <- df_pat_grp |>
+    dplyr::ungroup() |>
     dplyr::mutate(id_pat = as.character(!!id_col),
                   grp = as.character(!!group_col)) |>
     dplyr::distinct(id_pat, grp)
 
   df_pat_llt <- df_pat_llt |>
+    dplyr::ungroup() |>
     dplyr::distinct(!!id_col, !!ei_llt_col, !!ei_soc_col, !!ei_pt_col, !!ei_num_col) |>
     dplyr::select(id_pat = !!id_col,
                   ei_num = !!ei_num_col,
                   pt = !!ei_pt_col,
                   soc = !!ei_soc_col) |>
-    dplyr::mutate(id_pat = as.character(id_pat))
+    dplyr::mutate(id_pat = as.character(id_pat),
+                  ei_num = as.character(ei_num),
+                  pt = as.character(pt),
+                  soc = as.character(soc))
 
 
   ################ check and replace missing data ##################
@@ -204,27 +209,58 @@ df_builder_ae <- function(df_pat_grp,
   #   mutate(significant_bool = p_val < 0.05,
   #          significant_label = factor(significant_bool, levels = c(T,F), labels = c("*", "")))
 
-  df_confidence_interval <- lapply(vec_pt,
-                                   function(pt_i){
-                                     df_i <- df_freq_pat |> dplyr::filter(pt == pt_i)
+  if (length(vec_pt) == 0) {
+    df_confidence_interval <- data.frame(
+      pt = character(),
+      RD = numeric(),
+      CIinf = numeric(),
+      CIsup = numeric(),
+      p_val = numeric()
+    )
+  } else {
+    df_confidence_interval <- lapply(vec_pt,
+                                     function(pt_i){
+                                       df_i <- df_freq_pat |>
+                                         dplyr::filter(pt == pt_i) |>
+                                         dplyr::distinct(grp, nb_pat, nb_pat_per_grp)
 
-                                     nb_disease_exposed <- df_i |> dplyr::filter(grp == vec_grp[1]) |> dplyr::pull(nb_pat)
-                                     nb_disease_nonexposed <- df_i |> dplyr::filter(grp == vec_grp[2]) |> dplyr::pull(nb_pat)
-                                     pop_at_risk_exposed <- df_i |> dplyr::filter(grp == vec_grp[1]) |> dplyr::pull(nb_pat_per_grp)
-                                     pop_at_risk_nonexposed <- df_i |> dplyr::filter(grp == vec_grp[2]) |> dplyr::pull(nb_pat_per_grp)
+                                       nb_disease_exposed <- df_i |> dplyr::filter(grp == vec_grp[1]) |> dplyr::pull(nb_pat)
+                                       nb_disease_nonexposed <- df_i |> dplyr::filter(grp == vec_grp[2]) |> dplyr::pull(nb_pat)
+                                       pop_at_risk_exposed <- df_i |> dplyr::filter(grp == vec_grp[1]) |> dplyr::pull(nb_pat_per_grp)
+                                       pop_at_risk_nonexposed <- df_i |> dplyr::filter(grp == vec_grp[2]) |> dplyr::pull(nb_pat_per_grp)
 
-                                     res <- riskdifference(a = nb_disease_exposed, N1 = pop_at_risk_exposed,
-                                                           b = nb_disease_nonexposed, N0 = pop_at_risk_nonexposed)
+                                       can_compute_rd <- length(vec_grp) >= 2 &&
+                                         length(nb_disease_exposed) == 1 &&
+                                         length(nb_disease_nonexposed) == 1 &&
+                                         length(pop_at_risk_exposed) == 1 &&
+                                         length(pop_at_risk_nonexposed) == 1 &&
+                                         !is.na(pop_at_risk_exposed) && pop_at_risk_exposed > 0 &&
+                                         !is.na(pop_at_risk_nonexposed) && pop_at_risk_nonexposed > 0
 
-                                     res <- data.frame(pt = pt_i,
-                                                       RD = res$estimate,
-                                                       CIinf = res$conf.int[1],
-                                                       CIsup = res$conf.int[2],
-                                                       p_val = res$p.value)
+                                       if (can_compute_rd) {
+                                         res <- riskdifference(a = nb_disease_exposed, N1 = pop_at_risk_exposed,
+                                                               b = nb_disease_nonexposed, N0 = pop_at_risk_nonexposed)
+                                         rd_val <- if (length(res$estimate) == 1) res$estimate else NA_real_
+                                         ci_inf <- if (length(res$conf.int) >= 1) res$conf.int[1] else NA_real_
+                                         ci_sup <- if (length(res$conf.int) >= 2) res$conf.int[2] else NA_real_
+                                         p_val <- if (length(res$p.value) == 1) res$p.value else NA_real_
+                                       } else {
+                                         rd_val <- NA_real_
+                                         ci_inf <- NA_real_
+                                         ci_sup <- NA_real_
+                                         p_val <- NA_real_
+                                       }
 
-                                     return(res)
-                                   }) |>
-    dplyr::bind_rows() |>
+                                       data.frame(pt = pt_i,
+                                                  RD = rd_val,
+                                                  CIinf = ci_inf,
+                                                  CIsup = ci_sup,
+                                                  p_val = p_val)
+                                     }) |>
+      dplyr::bind_rows()
+  }
+
+  df_confidence_interval <- df_confidence_interval |>
     dplyr::left_join(df_soc_pt_grp |>
                        dplyr::select(-grp) |>
                        dplyr::distinct(),
@@ -267,9 +303,25 @@ df_builder_ae <- function(df_pat_grp,
   ) |>
     dplyr::bind_rows() |>
     dplyr::mutate(grp = as.factor(grp),
-                  grp = forcats::fct_relevel(grp, ref_grp),
+                  grp = if (length(grp) > 0 && !is.na(ref_grp) && ref_grp %in% levels(grp)) {
+                    forcats::fct_relevel(grp, ref_grp)
+                  } else {
+                    grp
+                  },
                   grp_num = dplyr::if_else(grp == ref_grp, 0, 1),
-                  pt = forcats::fct_reorder(pt, RD, .na_rm = TRUE))
+                  pt = if (length(pt) == 0) {
+                    factor()
+                  } else {
+                    forcats::fct_reorder(
+                      pt,
+                      RD,
+                      .fun = function(x) {
+                        x <- stats::na.omit(x)
+                        if (length(x) == 0) NA_real_ else stats::median(x)
+                      },
+                      .na_rm = FALSE
+                    )
+                  })
 
   return(df_all)
 

@@ -100,8 +100,8 @@ plot_volcano <- function(df_pat_grp,
 
   df_volcano <- df_all |>
     group_by(pt, soc) |>
-    summarise(p_val = na.omit(p_val),
-              RD = na.omit(RD),
+    summarise(p_val = p_val[facet == "Risk difference with 95% CI"][1],
+              RD = RD[facet == "Risk difference with 95% CI"][1],
               nb_pat = sum(nb_pat, na.rm = TRUE),
               nb_ei = sum(nb_ei, na.rm = TRUE),
               .groups = "drop") |>
